@@ -1,0 +1,22 @@
+[project]
+name = "knowledge"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "docling>=2.88.0",
+    "requests>=2.33.1",
+    "tqdm>=4.67.3",
+    "torch==2.11.0+cu130",      # 明确指定版本
+    "torchvision==0.26.0+cu130", # 明确指定版本
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+torchvision = { index = "pytorch-cu130" }
