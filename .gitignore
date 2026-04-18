@@ -9,3 +9,8 @@ wheels/
 # Virtual environments
 .venv
 tmp
+.env
+local_qdrant_db
+.chainlit
+.files
+markdowns

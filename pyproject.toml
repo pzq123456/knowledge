@@ -10,6 +10,16 @@ dependencies = [
     "tqdm>=4.67.3",
     "torch==2.11.0+cu130",      # 明确指定版本
     "torchvision==0.26.0+cu130", # 明确指定版本
+    "python-dotenv>=1.2.2",
+    "qdrant-client>=1.17.1",
+    "fastembed>=0.8.0",
+    "pydantic-ai>=1.84.0",
+    "typer>=0.21.2",
+    "rich>=15.0.0",
+    "comtypes>=1.4.16",
+    "pikepdf>=10.5.1",
+    "onnxruntime-gpu>=1.24.4",
+    "sentence-transformers>=5.4.1",
 ]
 
 [[tool.uv.index]]
