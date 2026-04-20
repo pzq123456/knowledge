@@ -18,7 +18,7 @@ from docling_core.types.doc.document import PictureItem, PictureMeta, Descriptio
 from docling_core.transforms.serializer.markdown import MarkdownDocSerializer, MarkdownPictureSerializer, MarkdownParams
 from typing_extensions import override
 
-from src.agents import refine_image_info
+from aiPipeline.agents import refine_image_info
 
 # =================================================================
 # 1. 初始化

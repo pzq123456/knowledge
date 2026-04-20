@@ -1,91 +1,89 @@
+# src\rag_agent.py
 import os
-from typing import List
+import asyncio
 from pathlib import Path
+from typing import List
 from dotenv import load_dotenv
+
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.alibaba import AlibabaProvider
+
 from qdrant_client import QdrantClient
+from sentence_transformers import SentenceTransformer
+
+from src.config import RAGConfig
 
 load_dotenv()
 
+class SearchPlan(BaseModel):
+    reasoning: str = Field(description="搜索逻辑说明")
+    queries: List[str] = Field(description="发散性的查询词列表")
+
 class RAGAnswer(BaseModel):
-    """结构化输出定义"""
-    answer: str = Field(description="结合上下文给出的专业回答")
-    sources: List[str] = Field(description="回答所依据的文档来源路径列表")
+    answer: str = Field(description="基于文档给出的专业解答")
+    sources: List[str] = Field(description="参考的文档来源列表")
     confidence_score: float = Field(description="回答的置信度评分 0.0-1.0")
 
 class RAGDeps:
-    """依赖注入：管理向量数据库连接"""
-    def __init__(self, collection_name: str = "smart_gate_kb"):
-        # 准确定位数据库路径
+    def __init__(self, debug: bool = False):
         base_path = Path(__file__).resolve().parent.parent
         db_path = base_path / "local_qdrant_db"
         
+        self.debug = debug
         self.client = QdrantClient(path=str(db_path))
-        # 显式设置模型，确保检索一致性
-        self.client.set_model("BAAI/bge-small-zh-v1.5")
-        self.collection_name = collection_name
+        self.model = SentenceTransformer(RAGConfig.EMBEDDING_MODEL_ID)
+        self.collection_name = RAGConfig.COLLECTION_NAME
 
-    async def close(self):
-        """显式关闭客户端，防止进程退出时的 ImportError"""
-        if hasattr(self, 'client'):
-            # 某些版本的 QdrantClient 不支持异步 close，需根据实际安装版本调整
-            try:
-                self.client.close()
-            except Exception:
-                pass
-
-# 配置通义千问模型 (Qwen-Max)
 qwen_model = OpenAIChatModel(
-    model_name='qwen-max', 
+    model_name='qwen-plus', 
     provider=AlibabaProvider(
         api_key=os.getenv('DASHSCOPE_API_KEY'), # type: ignore
         base_url=os.getenv('DASHSCOPE_BASE_URL', 'https://dashscope.aliyuncs.com/compatible-mode/v1')
     ),
 )
 
-# 定义 Agent
-rag_agent = Agent(
+technical_agent = Agent(
     model=qwen_model,
     output_type=RAGAnswer,
-    retries=3,
     deps_type=RAGDeps,
-    system_prompt=(
-        "你是一个专业的智能道闸系统技术支持。你必须调用 `call_qdrant_search` 工具"
-        "检索知识库来获取准确参数。如果知识库中没有信息，请如实告知，不要造假。"
+    system_prompt = (
+        "You are a friendly and helpful customer support assistant for an enterprise smart barrier system.\n"
+        "Our company is Engineering Survey and Geophysics Limited in Hong Kong"
     )
 )
 
-@rag_agent.tool
-async def call_qdrant_search(ctx: RunContext[RAGDeps], query: str) -> str:
-    """调用 Qdrant 向量数据库检索相关文档片段"""
-    try:
-        # Pydantic AI 会捕获此处的调用并生成 function_tool_call 事件
-        results = ctx.deps.client.query(
+@technical_agent.tool
+async def smart_knowledge_search(ctx: RunContext[RAGDeps], plan: SearchPlan) -> str:
+    async def single_vector_search(query_text: str):
+        query_vector = ctx.deps.model.encode(query_text, normalize_embeddings=True).tolist()
+        return ctx.deps.client.query_points(
             collection_name=ctx.deps.collection_name,
-            query_text=query,
-            limit=3
+            query=query_vector,
+            using=RAGConfig.VECTOR_NAME,
+            limit=3,
+            with_payload=True
         )
+
+    tasks = [single_vector_search(q) for q in plan.queries]
+    all_results = await asyncio.gather(*tasks)
+
+    unique_docs = {}
+    for response in all_results:
+        for point in response.points:
+            payload = point.payload or {}
+            source = payload.get("source", "未知文档")
+            content = payload.get("content") or payload.get("text")
+            if not content:
+                str_fields = [v for k, v in payload.items() if isinstance(v, str) and k != "source"]
+                content = max(str_fields, key=len) if str_fields else str(payload)
+
+            doc_id = hash(str(content))
+            if doc_id not in unique_docs:
+                unique_docs[doc_id] = f"[来源: {source}]\n{content}"
+
+    if not unique_docs:
+        return "No relevant documents found."
         
-        if not results:
-            return "知识库未命中相关内容。"
-        
-        context_chunks = []
-        for res in results:
-            # 鲁棒地提取元数据
-            metadata = getattr(res, 'metadata', {})
-            source = metadata.get('source', '未知文档')
-            path = metadata.get('path', '未知路径')
-            content = getattr(res, 'document', str(res))
-            
-            context_chunks.append(
-                f"【来源文件】: {source}\n"
-                f"【章节路径】: {path}\n"
-                f"【核心内容】: {content}"
-            )
-        
-        return "\n\n---\n\n".join(context_chunks)
-    except Exception as e:
-        return f"检索过程中发生严重错误: {str(e)}"
+    return "\n\n---\n\n".join(unique_docs.values())

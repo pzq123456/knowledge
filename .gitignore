@@ -14,3 +14,4 @@ local_qdrant_db
 .chainlit
 .files
 markdowns
+local_qdrant_db2

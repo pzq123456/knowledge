@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 客服助手</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        :root { --primary-color: #3b82f6; --bg-color: #f9fafb; }
+        body { font-family: sans-serif; background: var(--bg-color); margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        
+        #chat-container { width: 100%; max-width: 700px; height: 85vh; background: #fff; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+        #chat-window { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
+        
+        .message { padding: 12px 16px; border-radius: 8px; font-size: 15px; line-height: 1.6; max-width: 85%; }
+        /* Markdown 样式微调 */
+        .message p { margin: 0 0 10px 0; }
+        .message code { background: #eee; padding: 2px 4px; border-radius: 4px; font-family: monospace; }
+        
+        .user-message { background: var(--primary-color); color: white; align-self: flex-end; }
+        .agent-message { background: #f3f4f6; color: #1f2937; align-self: flex-start; border: 1px solid #e5e7eb; }
+        
+        .source-info { font-size: 12px; color: #9ca3af; margin-top: 10px; border-top: 1px solid #e5e7eb; padding-top: 5px; }
+        
+        #input-area { padding: 20px; border-top: 1px solid #e5e7eb; display: flex; gap: 10px; }
+        input { flex: 1; border: 1px solid #d1d5db; border-radius: 6px; padding: 10px; outline: none; }
+        button { background: var(--primary-color); color: white; border: none; padding: 0 20px; border-radius: 6px; cursor: pointer; }
+        button:disabled { filter: grayscale(1); }
+    </style>
+</head>
+<body>
+
+<div id="chat-container">
+    <div id="chat-window">
+        <div class="message agent-message">您好！我是您的在线客服助手，请问有什么可以帮您？</div>
+    </div>
+    <div id="input-area">
+        <input type="text" id="user-input" placeholder="请输入您的问题..." autocomplete="off">
+        <button id="send-btn">发送</button>
+    </div>
+</div>
+
+<script>
+    const chatWindow = document.getElementById('chat-window');
+    const userInput = document.getElementById('user-input');
+    const sendBtn = document.getElementById('send-btn');
+
+    // 配置 marked (开启换行符转义)
+    marked.setOptions({ breaks: true });
+
+    async function sendMessage() {
+        const text = userInput.value.trim();
+        if (!text) return;
+
+        appendMessage('user', text);
+        userInput.value = '';
+        
+        const loadingDiv = appendMessage('agent', '正在思考...');
+        toggleState(true);
+
+        try {
+            const response = await fetch('http://127.0.0.1:8000/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: text })
+            });
+
+            const data = await response.json();
+            
+            // 2. 使用 marked 渲染 Markdown
+            let htmlContent = marked.parse(data.answer);
+            
+            if (data.sources && data.sources.length > 0) {
+                htmlContent += `<div class="source-info">参考依据: ${data.sources.join(' | ')}</div>`;
+            }
+            
+            loadingDiv.innerHTML = htmlContent;
+        } catch (e) {
+            loadingDiv.innerText = "抱歉，服务请求失败，请稍后再试。";
+        } finally {
+            toggleState(false);
+        }
+    }
+
+    function appendMessage(role, content) {
+        const div = document.createElement('div');
+        div.className = `message ${role}-message`;
+        div.innerHTML = content; // 注意：用户输入在正式环境建议转义，此处简化展示
+        chatWindow.appendChild(div);
+        chatWindow.scrollTop = chatWindow.scrollHeight;
+        return div;
+    }
+
+    function toggleState(loading) {
+        userInput.disabled = loading;
+        sendBtn.disabled = loading;
+        if (!loading) userInput.focus();
+    }
+
+    sendBtn.onclick = sendMessage;
+    userInput.onkeypress = (e) => { if(e.key === 'Enter') sendMessage(); };
+</script>
+
+</body>
+</html>
