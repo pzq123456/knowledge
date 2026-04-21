@@ -1,31 +1,38 @@
-# 带有 GPU 加速的知识库入库脚本 embadding 是用 PyTorch 实现的，而不再依赖原始的 onnxruntime。
-import hashlib
-import uuid
+# src/ingest_gpu.py
 import logging
 from pathlib import Path
+from typing import List, Dict, Any
+
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeElapsedColumn
 from rich.table import Table
+
 from qdrant_client import QdrantClient, models
 from sentence_transformers import SentenceTransformer
-from src.config import RAGConfig  # 引入配置
+import torch
+from transformers import AutoTokenizer
 
-# 屏蔽不必要的日志
+from src.config import RAGConfig
+from src.chunker import DoclingChunker
+from src.utils.uuid import generate_stable_id
+
 logging.getLogger("httpx").setLevel(logging.WARNING)
 console = Console()
 
-def generate_stable_id(content: str, file_name: str) -> str:
-    """生成基于内容的稳定 UUID"""
-    seed = f"{file_name}_{content}"
-    hash_hex = hashlib.md5(seed.encode("utf-8")).hexdigest()
-    return str(uuid.UUID(hash_hex))
-
 class KnowledgeBaseIngester:
     def __init__(self):
-        # 建议：如果 RAGConfig 中有 db_path，此处应优先使用
-        self.client = QdrantClient(path="local_qdrant_db")
-        console.log(f"[cyan]正在加载 PyTorch 模型 ({RAGConfig.EMBEDDING_MODEL_ID})...[/cyan]")
-        self.model = SentenceTransformer(RAGConfig.EMBEDDING_MODEL_ID)
+
+        self.client = QdrantClient(path=RAGConfig.DB_PATH)
+        
+        console.log(f"[cyan]正在从本地/缓存加载资源 ({RAGConfig.EMBEDDING_MODEL_ID})...[/cyan]")
+
+        self.model = SentenceTransformer(RAGConfig.EMBEDDING_MODEL_ID, device="cuda" if torch.cuda.is_available() else "cpu", model_kwargs={"torch_dtype": torch.float16})
+        self.model.max_seq_length = RAGConfig.MAX_ChUNK_TOKEN
+        
+
+        raw_tokenizer = AutoTokenizer.from_pretrained(RAGConfig.EMBEDDING_MODEL_ID)
+        self.chunker_tool = DoclingChunker(tokenizer_instance=raw_tokenizer, max_chunk_token=RAGConfig.MAX_ChUNK_TOKEN)
+        
         self._ensure_collection_exists()
         self.existing_ids = set()
         self._load_existing_ids()
@@ -46,9 +53,7 @@ class KnowledgeBaseIngester:
             console.log(f"[red]创建集合失败: {e}[/red]")
 
     def _load_existing_ids(self):
-        """预加载 ID 用于增量跳过"""
         try:
-            # 注意：若数据量超过 10w，此方法需改为流式分页
             res, _ = self.client.scroll(
                 collection_name=RAGConfig.COLLECTION_NAME, 
                 limit=100000, 
@@ -60,8 +65,6 @@ class KnowledgeBaseIngester:
             pass
 
     def ingest(self, md_dir: Path, batch_size=64):
-        from src.chunker import DoclingChunker 
-        chunker_tool = DoclingChunker() 
         md_files = list(md_dir.glob("*.md"))
         if not md_files: 
             console.log("[yellow]未找到待处理的 Markdown 文件。[/yellow]")
@@ -81,7 +84,8 @@ class KnowledgeBaseIngester:
             scan_task = progress.add_task("[cyan]解析并向量化...", total=len(md_files))
             
             for md_file in md_files:
-                chunks = chunker_tool.process_file(md_file)
+                chunks = self.chunker_tool.process_file(md_file)
+                
                 for chunk in chunks:
                     text = chunk.get("content", "")
                     if len(text.strip()) < 10: 
@@ -93,12 +97,10 @@ class KnowledgeBaseIngester:
                         skip_count += 1
                         continue
                     
-                    # --- 【核心修复：手动将 text 塞入 payload】 ---
-                    # 确保在检索时，payload 包含正文内容字段 'content'
                     full_payload = {
                         "source": md_file.name,
-                        "content": text,  # 显式存入正文
-                        **chunk.get("metadata", {}) # 保留 Docling 提供的其他元数据
+                        "content": text,
+                        **chunk.get("metadata", {}) 
                     }
 
                     pending_chunks.append({
@@ -107,33 +109,27 @@ class KnowledgeBaseIngester:
                         "payload": full_payload
                     })
 
-                    # 达到批次大小则上传
                     if len(pending_chunks) >= batch_size:
                         self._process_and_upload(pending_chunks)
                         new_total_count += len(pending_chunks)
                         pending_chunks = []
-                
-                # 修复进度条推进位置：每处理完一个文件推进一次
                 progress.advance(scan_task)
 
-            # 处理剩余不足一个 Batch 的数据
             if pending_chunks:
                 self._process_and_upload(pending_chunks)
                 new_total_count += len(pending_chunks)
         
         self._print_report(len(md_files), new_total_count, skip_count)
 
-    def _process_and_upload(self, chunk_data):
-        """执行向量化并批量上传到 Qdrant"""
+    def _process_and_upload(self, chunk_data: List[Dict[str, Any]]):
         texts = [item["text"] for item in chunk_data]
-        # normalize_embeddings=True 配合 COSINE 距离效果更佳
+        
         embeddings = self.model.encode(texts, normalize_embeddings=True)
         
         points = []
         for i, item in enumerate(chunk_data):
             points.append(models.PointStruct(
                 id=item["id"],
-                # 必须指定命名向量 RAGConfig.VECTOR_NAME
                 vector={RAGConfig.VECTOR_NAME: embeddings[i].tolist()}, 
                 payload=item["payload"]
             ))
@@ -153,11 +149,10 @@ class KnowledgeBaseIngester:
         console.print(table)
 
 if __name__ == "__main__":
-    # 路径解析：建议执行前确保数据目录存在
     main_path = Path(__file__).resolve().parent.parent / "data" / "markdowns"
     
     if not main_path.exists():
         console.print(f"[red]错误: 路径 {main_path} 不存在！[/red]")
     else:
-        # 执行前建议手动删除 local_qdrant_db 文件夹以确保数据一致性
-        KnowledgeBaseIngester().ingest(main_path)
+        ingester = KnowledgeBaseIngester()
+        ingester.ingest(main_path)
