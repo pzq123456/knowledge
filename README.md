@@ -100,3 +100,78 @@ uv run -m app
 ### Q: 转换 Office 文档需要额外安装软件吗？
 
 需要安装相应的 Office 转换工具，请确保系统已安装 LibreOffice 或 Microsoft Office。
+
+
+## 生产环境适配（微服务）
+
+为了应对高负载环境需要对原型代码做一下工程化适配，主要操作就是将耦合在一起的代码分解为若干个可以独立运行的单点微服务。
+
+### 1. 向量化服务 (embadding service)
+这里我选择使用 Hugging Face 的 Text-Embed-Inference 容器来提供向量化服务，它提供 gpu 加速，并且支持批量输入，适合生产环境使用。
+
+原先的 pytorch 版代码会带来同步阻塞等等问题，将其解耦为独立的服务后，ingest 模块就不需要关心向量化的细节了，只需要调用远程 API 获取向量即可。
+
+``` bash
+docker run --gpus all -p 8080:80 `
+  -v "${volume}:/data" `
+  --name tei-bge-m3 `
+  -e NVIDIA_VISIBLE_DEVICES=all `
+  -e NVIDIA_DRIVER_CAPABILITIES=compute,utility `
+  ghcr.io/huggingface/text-embeddings-inference:120-1.9 `
+  --model-id $model `
+  --max-batch-tokens 4096 `
+  --max-client-batch-size 32
+```
+
+### 2. 向量数据库服务 (vector database service)
+
+将原先的 本地 Qdrant 实例替换为独立的 Docker 容器。
+
+``` bash
+docker run -d --name qdrant_server -p 6333:6333 -p 6334:6334 -v qdrant_storage_new:/qdrant/storage qdrant/qdrant
+```
+
+### 3. 总结以及后续工作
+
+现在的架构大致如下
+
+```mermaid
+graph LR
+    subgraph 用户端
+        User[用户查询请求]
+    end
+
+    subgraph 应用层
+        Agent[RAG Agent<br/>技术问答 Agent]
+    end
+
+    subgraph Docker 容器服务
+        TEI[向量化服务<br/>TEI 容器<br/>:8080<br/>GPU加速]
+        Qdrant[向量数据库<br/>Qdrant 容器<br/>:6333]
+    end
+
+    subgraph 外部服务
+        LLM[通义千问 API<br/>qwen-plus]
+    end
+
+    User -->|HTTP 请求| Agent
+    Agent -->|1. 调用 /embeddings| TEI
+    TEI -->|2. 返回向量| Agent
+    Agent -->|3. 向量检索| Qdrant
+    Qdrant -->|4. 返回相关文档| Agent
+    Agent -->|5. 携带文档提问| LLM
+    LLM -->|6. 返回生成答案| Agent
+    Agent -->|7. 返回最终答案| User
+
+    style TEI fill:#e3f2fd,stroke:#1565c0,stroke-width:2px
+    style Qdrant fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px
+    style Agent fill:#fff3e0,stroke:#ef6c00,stroke-width:2px
+    style LLM fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px
+```
+
+
+后续工作
+
+后续可以将文档转化也部署为一个微服务，这个服务会接受用户上传的文档，将其直接转化为 Markdown 格式，用户可以选择下载或者直接入库。
+
+后续可以将 Agent 服务也部署为一个微服务，这个服务会基于用户的请求灵活地调度所有地基础服务（向量化服务，向量数据库服务，文档转化服务等等）来完成用户的请求。

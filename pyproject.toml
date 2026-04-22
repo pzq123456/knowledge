@@ -1,25 +1,18 @@
 [project]
 name = "knowledge"
 version = "0.1.0"
-description = "Add your description here"
+description = "A lightweight RAG service with heavy ingestion tools"
 readme = "README.md"
 requires-python = ">=3.12"
+
 dependencies = [
-    "docling>=2.88.0",
-    "requests>=2.33.1",
-    "tqdm>=4.67.3",
-    "torch==2.11.0+cu130",      # 明确指定版本
-    "torchvision==0.26.0+cu130", # 明确指定版本
-    "python-dotenv>=1.2.2",
-    "qdrant-client>=1.17.1",
-    "fastembed>=0.8.0",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.29.0",
     "pydantic-ai>=1.84.0",
-    "typer>=0.21.2",
-    "rich>=15.0.0",
-    "comtypes>=1.4.16",
-    "pikepdf>=10.5.1",
-    "onnxruntime-gpu>=1.24.4",
-    "sentence-transformers>=5.4.1",
+    "qdrant-client>=1.17.1",
+    "httpx>=0.27.0",
+    "python-dotenv>=1.2.2",
+    "pydantic>=2.6.0",
 ]
 
 [[tool.uv.index]]
@@ -30,3 +23,19 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cu130" }
 torchvision = { index = "pytorch-cu130" }
+
+[dependency-groups]
+dev = [
+    "docling>=2.88.0",
+    "requests>=2.33.1",
+    "tqdm>=4.67.3",
+    "torch==2.11.0+cu130",
+    "torchvision==0.26.0+cu130",
+    "fastembed>=0.8.0",
+    "typer>=0.21.2",
+    "rich>=15.0.0",
+    "comtypes>=1.4.16",
+    "pikepdf>=10.5.1",
+    "onnxruntime-gpu>=1.24.4",
+    "sentence-transformers>=5.4.1",
+]
