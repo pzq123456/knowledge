@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>AI Assistant</title>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markdown-it@13.0.1/dist/markdown-it.min.js"></script>
     <style>
         :root { 
             --primary: #d97757; --bg: #f7f3f0; --border: #e5e0d8;
@@ -27,18 +27,50 @@
         #chat-window::-webkit-scrollbar { width: 4px; }
         #chat-window::-webkit-scrollbar-thumb { background: #e0ddd9; border-radius: 10px; }
 
-        .message { padding: 12px 16px; border-radius: 14px; font-size: 15px; line-height: 1.6; max-width: 88%; animation: fadeIn 0.3s ease; }
+        .message { padding: 12px 16px; border-radius: 14px; font-size: 15px; line-height: 1.6; max-width: 88%; animation: fadeIn 0.3s ease; word-wrap: break-word;}
         @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 
         .user-message { background: #ece8e1; align-self: flex-end; border-bottom-right-radius: 2px; }
         .agent-message { border: 1px solid var(--border); align-self: flex-start; border-bottom-left-radius: 2px; }
 
-        /* 极简 Markdown 样式 */
+        /* --- 2. 修改：引入新代码中的 Markdown 渲染核心样式 --- */
         .agent-message p { margin: 0 0 10px 0; }
         .agent-message p:last-child { margin-bottom: 0; }
-        .agent-message code { background: #f0f0f0; padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.9em; }
+        
+        /* 关键：强制列表换行并显示点号 */
+        .agent-message ul, .agent-message ol {
+            margin: 10px 0;
+            padding-left: 25px !important;
+            display: block !important; 
+        }
 
-        /* 极简折叠引用 */
+        .agent-message li {
+            display: list-item !important; 
+            margin-bottom: 5px;
+            list-style-type: disc; 
+        }
+
+        .agent-message ol li {
+            list-style-type: decimal; 
+        }
+
+        .agent-message code {
+            background: #f0f0f0;
+            padding: 2px 4px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 0.9em;
+        }
+
+        .agent-message pre {
+            background: #f6f8fa;
+            padding: 12px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 10px 0;
+        }
+        /* -------------------------- */
+
         .sources { margin-top: 12px; padding-top: 10px; border-top: 1px solid #f0f0f0; font-size: 12px; color: var(--muted); }
         .sources summary { cursor: pointer; list-style: none; outline: none; user-select: none; display: flex; align-items: center; gap: 4px; opacity: 0.8; }
         .sources summary:hover { opacity: 1; }
@@ -47,14 +79,12 @@
         .sources ul { margin: 8px 0 0 0; padding-left: 18px; list-style-type: disc; line-height: 1.5; }
         .sources li { margin-bottom: 4px; word-break: break-all; }
 
-        /* 加载动画 */
         .typing { display: flex; gap: 4px; padding: 4px 0; }
         .dot { width: 6px; height: 6px; background: var(--primary); border-radius: 50%; animation: bounce 1.4s infinite ease-in-out; opacity: 0.5; }
         .dot:nth-child(2) { animation-delay: 0.2s; }
         .dot:nth-child(3) { animation-delay: 0.4s; }
         @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); } 40% { transform: translateY(-5px); } }
 
-        /* 输入区 */
         #input-area { padding: 20px; border-top: 1px solid var(--border); display: flex; gap: 10px; background: var(--white); }
         input { flex: 1; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; outline: none; font-size: 15px; background: var(--bg); }
         input:focus { border-color: var(--primary); background: var(--white); }
@@ -78,6 +108,14 @@
 </div>
 
 <script>
+    // 3. 修改：初始化 markdown-it
+    const md = window.markdownit({
+        html: true,
+        linkify: true,
+        typographer: true,
+        breaks: true 
+    });
+
     const chatWindow = document.getElementById('chat-window');
     const userInput = document.getElementById('user-input');
     const sendBtn = document.getElementById('send-btn');
@@ -107,7 +145,7 @@
         userInput.disabled = sendBtn.disabled = true;
 
         try {
-            const response = await fetch('http://127.0.0.1:8000/chat', {
+            const response = await fetch('http://118.140.130.26:8000/chat', { 
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: text, history: chatHistory })
@@ -115,7 +153,9 @@
             const data = await response.json();
             chatHistory = data.history;
 
-            let content = marked.parse(data.answer);
+            // 4. 修改：使用 md.render 替换旧的渲染逻辑
+            let content = md.render(data.answer);
+            
             if (data.sources?.length > 0) {
                 const listItems = data.sources.map(s => `<li>${s}</li>`).join('');
                 content += `
