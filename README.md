@@ -175,3 +175,8 @@ graph LR
 后续可以将文档转化也部署为一个微服务，这个服务会接受用户上传的文档，将其直接转化为 Markdown 格式，用户可以选择下载或者直接入库。
 
 后续可以将 Agent 服务也部署为一个微服务，这个服务会基于用户的请求灵活地调度所有地基础服务（向量化服务，向量数据库服务，文档转化服务等等）来完成用户的请求。
+
+
+curl.exe -X POST "http://localhost:6333/collections/smart_gate_kb/snapshots/upload?priority=snapshot" `
+     -H "Content-Type:multipart/form-data" `
+     -F "snapshot=@vdbSnapshop/smart_gate_kb-6470791056247185-2026-04-22-01-30-44.snapshot"

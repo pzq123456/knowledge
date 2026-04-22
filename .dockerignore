@@ -1,0 +1,14 @@
+<!-- .dockerignore -->
+.venv/
+venv/
+env/
+**/__pycache__/
+*.pyc
+local_qdrant_db/
+data/
+vdbSnapshop/
+.git/
+.gitignore
+README.md
+index.html
+.vscode/
