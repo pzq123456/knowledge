@@ -35,7 +35,8 @@ services:
     depends_on:
       - qdrant-server
       - tei-embeddings
-
+    restart: unless-stopped
+    # 修复错误 4.27 日 服务器重启导致 agent 服务挂掉（docker 没有拉起 agent 容器）
 volumes:
   qdrant_storage_new:
   tei_model_cache:
